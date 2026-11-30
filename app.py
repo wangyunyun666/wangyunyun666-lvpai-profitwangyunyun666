@@ -3191,7 +3191,10 @@ def maintain_std_cost_page():
             try:
                 db.query(SetStandardCost).delete()
                 for _, row in df.iterrows():
-                    db.add(SetStandardCost(set_name=row['套系'], cost_item=row['费用项代码'], amount=row['金额']))
+                    # 套系名入库前归一（去首尾/全角空格），与利润引擎的 clean_set_name 同口径，
+                    # 防止带空格的脏名进标准成本库导致联接不命中。
+                    _sn = str(row['套系']).replace('\u3000', ' ').replace('\xa0', ' ').replace('\t', ' ').strip() if pd.notna(row['套系']) else ''
+                    db.add(SetStandardCost(set_name=_sn, cost_item=row['费用项代码'], amount=row['金额']))
                 db.commit()
                 msg = f"标准成本已更新" if can_see else "标准成本已更新（数量已隐藏）"
                 st.success(msg)

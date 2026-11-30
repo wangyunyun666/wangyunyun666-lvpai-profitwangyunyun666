@@ -27,6 +27,24 @@ def is_excluded_order(set_name):
     return any(kw in str(set_name) for kw in EXCLUDE_SET_KEYWORDS)
 
 
+def clean_set_name(s):
+    """套系名清洗：去首尾空白（含全角空格、不间断空格、制表符）。
+
+    为什么需要：历史导入曾把尾部带空格的套系名写进订单表（如「13980丽江婚礼 」），
+    导致利润表同一套系被拆成两行、且与标准成本库联接不命中。这里在引擎内存里
+    统一归一，不改数据库，仅影响报表口径。
+
+    Args:
+        s: 套系名称，可能为 None。
+
+    Returns:
+        str: 清洗后的套系名（None 归一为空串）。
+    """
+    if s is None:
+        return ''
+    return str(s).replace('\u3000', ' ').replace('\xa0', ' ').replace('\t', ' ').strip()
+
+
 def _valid_biz_type(t):
     """type 是否为有效业务类型（旅拍/婚礼）。
 
@@ -105,12 +123,20 @@ def generate_profit_report(period_start, period_end, promo_mode='actual'):
             'actual_retouch_fee': o.actual_retouch_fee or 0, 'selection_date': o.selection_date
         } for o in orders])
 
+        # 套系名归一：去掉历史脏数据里的尾部空格等，防止同一套系被拆成两行、
+        # 并保证下方与标准成本库的联接能命中。
+        orders_df['set_name'] = orders_df['set_name'].map(clean_set_name)
+
         # ========== 2. 标准成本、实际成本、樱桃云成本 ==========
         std_all = db.query(SetStandardCost).all()
         std_pivot = pd.DataFrame()
         if std_all:
             std_df = pd.DataFrame([{'set_name': s.set_name, 'cost_item': s.cost_item, 'amount': s.amount} for s in std_all])
-            std_pivot = std_df.pivot(index='set_name', columns='cost_item', values='amount').fillna(0)
+            # 标准成本库的套系名同样归一，保证两侧联接一致。
+            std_df['set_name'] = std_df['set_name'].map(clean_set_name)
+            # 用 pivot_table 而非 pivot：套系名归一后可能出现「脏名+净名」两条同名记录，
+            # 直接 pivot 会因索引重复报错；pivot_table 自动聚合，更稳。
+            std_pivot = std_df.pivot_table(index='set_name', columns='cost_item', values='amount', aggfunc='sum').fillna(0)
 
         actual_all = db.query(ActualDirectCost).filter(
             ActualDirectCost.order_id.in_(order_ids)
