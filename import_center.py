@@ -49,7 +49,7 @@ _IC_STAGES = [
     ),
     (
         "③ 录成本：账单类（实际发生额）",
-        "这 8 类都是实际账单。**建议在收入导入完成后进行**，系统才能把费用对应到订单。",
+        "这 9 类都是实际账单。**建议在收入导入完成后进行**，系统才能把费用对应到订单。",
         [
             ("📸 拍摄费用账单", "含摄化、酒店、仪式等明细拆解（**新疆账单也走这里**）",
              "shooting_bill_import_page", False,
@@ -64,6 +64,9 @@ _IC_STAGES = [
              "micro_film_shooting_import_page", False, None),
             ("✂️ 微电影剪辑账单", "微电影剪辑环节费用",
              "micro_film_editing_import_page", False, None),
+            ("✅ 微电影质检账单", "剪辑质检费（旅拍5元/婚礼10元每单）",
+             "micro_film_qc_import_page", False,
+             "质检记录单独留档，同时按订单号把质检费计入利润表「微电影质检费用」。价格留空时按业务类型自动取默认值。"),
             ("🛒 二销选片账单", "门店二销款结算费",
              "second_sales_import_page", False, None),
             ("🖼️ 修片账单", "修片环节费用",
