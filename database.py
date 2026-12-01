@@ -233,6 +233,22 @@ class EmployeeSalary(Base):
     remark = Column(Text)                            # 备注
     import_time = Column(DateTime, default=func.now())
 
+# ---------- 微电影质检记录 ----------
+class MicroFilmQC(Base):
+    """微电影质检记录（检查微电影剪辑是否合格），同时同步一条实际直接成本用于利润归集"""
+    __tablename__ = 'micro_film_qc'
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    qc_date = Column(Date)                          # 质检时间
+    biz_type = Column(String(20))                   # 类型：旅拍/婚礼
+    team = Column(String(100))                      # 剪辑团队
+    shoot_date = Column(Date)                       # 拍摄时间
+    order_id = Column(String(50), nullable=False)   # 订单号
+    customer_name = Column(String(100))             # 客人信息
+    qc_person = Column(String(50))                  # 质检人
+    price = Column(Float, default=0.0)              # 价格（质检费）
+    approval_no = Column(String(100))               # 企业微信审批编号
+    import_time = Column(DateTime, default=func.now())
+
 # ===== 创建所有表（必须放在所有模型定义之后）=====
 Base.metadata.create_all(bind=engine)
 print("数据库表已就绪")

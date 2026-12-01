@@ -305,7 +305,7 @@ def generate_profit_report(period_start, period_end, promo_mode='actual'):
                 else: return 12.0
             return 9.0
 
-        pure_actual = ['搭建', '主持', '场地', '微电影拍摄费用', '拍摄费用', '鲜花费用']
+        pure_actual = ['搭建', '主持', '场地', '微电影拍摄费用', '微电影质检费用', '拍摄费用', '鲜花费用']
 
         for idx, row in orders_df.iterrows():
             oid, set_name = row['order_id'], row['set_name']
@@ -355,6 +355,7 @@ def generate_profit_report(period_start, period_end, promo_mode='actual'):
         # ========== 6. 按套系汇总 ==========
         direct_items_map = {
             '微电影拍摄费用': '微电影拍摄费用', '微电影剪辑费用': '微电影剪辑费用',
+            '微电影质检费用': '微电影质检费用',
             '交付费用（主持）': '主持', '交付费用（场地）': '场地', '交付费用（搭建）': '搭建',
             '鲜花费用': '鲜花费用', '拍摄费用': '拍摄费用', '像素蛋糕修图费': '像素蛋糕修图费',
             '后期修片费(一销)': 'retouch_first_sales', '后期修片费(二销)': 'retouch_second_sales',
@@ -493,6 +494,7 @@ def generate_profit_report(period_start, period_end, promo_mode='actual'):
             '交付费用（搭建）',
             '鲜花费用',
             '微电影拍摄费用',
+            '微电影质检费用',
             '拍摄费用',
             '二销选片费',
             '像素蛋糕修图费',

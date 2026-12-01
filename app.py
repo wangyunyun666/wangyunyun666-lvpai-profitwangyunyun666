@@ -9,7 +9,7 @@ from datetime import datetime, date, timedelta
 from workbench import workbench_page, _wb_handle_goto
 from import_center import import_center_page, inject_ic_css as _ic_css
 import auth_persist as _auth
-from database import SessionLocal, User, Order, SetStandardCost, ActualDirectCost, CherryProductCost, IndirectCost, AllocationRule, OperationLog, MonthlyStats, ModulePermission, ProfitSnapshot, EmployeeSalary, SET_TYPE_MAP
+from database import SessionLocal, User, Order, SetStandardCost, ActualDirectCost, CherryProductCost, IndirectCost, AllocationRule, OperationLog, MonthlyStats, ModulePermission, ProfitSnapshot, EmployeeSalary, MicroFilmQC, SET_TYPE_MAP
 from profit_engine import generate_profit_report, generate_profit_report_multi_month, is_excluded_order
 from sqlalchemy import func
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -511,7 +511,7 @@ def generate_html_report(df_biz, total_income, total_direct, total_indirect, tot
     # 成本口径说明（直接费用 / 间接费用）备注块，原样保留中文与换行
     caliber_remark_html = '''<div style="margin:24px 0;padding:16px 20px;border:1px solid #e2e8f0;border-left:4px solid #4f46e5;border-radius:12px;background:#fff;">
   <div style="font-size:1.05rem;font-weight:700;margin-bottom:8px;">📌 成本口径说明（直接费用 / 间接费用）</div>
-  <div style="margin-bottom:6px;"><strong>【直接费用】</strong>计入「总直接成本」列，包含：推广费用（实际）（即"推广客资费（实际）"）、交付费用（场地）、交付费用（主持）、交付费用（搭建）、鲜花费用、微电影拍摄费用、拍摄费用（即"拍摄费用 (郭鹏)"）、二销选片费（即"门店二销款结算费"）、像素蛋糕修图费、微电影剪辑费用、后期修片费 (一销)、后期修片费 (二销)、工厂费用（一销）、工厂费用（二销）</div>
+  <div style="margin-bottom:6px;"><strong>【直接费用】</strong>计入「总直接成本」列，包含：推广费用（实际）（即"推广客资费（实际）"）、交付费用（场地）、交付费用（主持）、交付费用（搭建）、鲜花费用、微电影拍摄费用、拍摄费用（即"拍摄费用 (郭鹏)"）、二销选片费（即"门店二销款结算费"）、像素蛋糕修图费、微电影剪辑费用、微电影质检费用、后期修片费 (一销)、后期修片费 (二销)、工厂费用（一销）、工厂费用（二销）</div>
   <div style="margin-bottom:6px;"><strong>【间接费用】</strong>计入「总间接成本」列，包含：房租、水电、办公费等；税费及手续费；样片研发；场地铺设费；舆情处理</div>
   <div style="color:#b45309;"><strong>⚠️ 对账提示：</strong>当前系统计算时，「人工成本（工资，7 个部门）」也计入「总直接成本」，上表未单列——用你自己的表对账时，请把工资一并计入直接费用，否则两边会差一块。</div>
 </div>'''
@@ -946,6 +946,7 @@ def view_profit_history_page():
         ('鲜花费用', '婚礼鲜花布置及手捧花等'),
         ('微电影拍摄费用', '微电影前期拍摄团队成本'),
         ('微电影剪辑费用', '微电影后期剪辑成本'),
+        ('微电影质检费用', '微电影剪辑质检费（检查剪辑是否合格）'),
         ('二销选片费', '门店二销结算费用，按选片金额提成'),
         ('像素蛋糕修图费', '第三方修图服务费'),
         ('后期修片费(一销)', '一销订单后期修片成本'),
@@ -1506,6 +1507,7 @@ def _render_profit_report(period_start, period_end, filter_option, period_month,
         ('二销选片费', '二销选片费', '门店二销结算费用，按选片金额提成'),
         ('像素蛋糕修图费', '像素蛋糕修图费', '自动修图软件像素蛋糕使用费'),
         ('微电影剪辑费用', '微电影剪辑费用', '微电影后期剪辑制作费用'),
+        ('微电影质检费用', '微电影质检费用', '微电影剪辑质检费（旅拍5元/婚礼10元每单），按质检订单归集'),
         ('后期修片费(一销)', '后期修片费(一销)', '一销部分照片精修成本'),
         ('后期修片费(二销)', '后期修片费(二销)', '二销加修照片额外修片成本'),
         ('工厂费用（一销）', '工厂费用(一销)', '产品制作（相册、摆台等）一销部分'),
@@ -2931,6 +2933,7 @@ def bill_import_main_page():
         "自租场地消耗",
         "微电影拍摄账单",
         "微电影剪辑账单",
+        "微电影质检账单",
         "二销选片账单（门店二销款结算费）",
         "修片账单",
         "工厂账单"
@@ -2945,6 +2948,8 @@ def bill_import_main_page():
         micro_film_shooting_import_page()
     elif import_type == "微电影剪辑账单":
         micro_film_editing_import_page()
+    elif import_type == "微电影质检账单":
+        micro_film_qc_import_page()
     elif import_type == "二销选片账单（门店二销款结算费）":
         second_sales_import_page()
     elif import_type == "修片账单":
@@ -4847,6 +4852,130 @@ def micro_film_editing_import_page():
                 db.commit()
                 st.success(f"成功导入 {len(records)} 条微电影剪辑费用" if can_see else "成功导入 *** 条")
                 add_log(st.session_state.user_id, st.session_state.username, "导入微电影剪辑账单", f"共{len(records)}条" if can_see else "共***条")
+            except Exception as e:
+                db.rollback()
+                st.error(f"导入失败：{e}")
+            finally:
+                db.close()
+
+def micro_film_qc_import_page():
+    """微电影质检账单导入：质检记录存 MicroFilmQC 表，成本同步写入 ActualDirectCost（科目：微电影质检费用）"""
+    st.markdown("### 🎬 微电影质检账单（剪辑质检费）")
+    module_name = "📥 账单导入"
+    can_see = has_permission(module_name, st.session_state.role)
+    st.markdown("""
+    **说明**：  
+    - 上传 Excel 文件，需包含列：`质检时间`、`类型`、`剪辑团队`、`拍摄时间`、`订单号`、`客人信息`、`质检人`、`价格`、`企业微信审批编号`。  
+    - 必填列：`订单号`、`价格`；其余列选填，质检记录全量保留。  
+    - 价格为空时按类型默认：旅拍 5 元 / 婚礼 10 元。  
+    - 成本归集：按订单号写入「微电影质检费用」实际直接成本，**随订单选片月份计入利润表**（与交付费用口径一致）。  
+    - 订单号在系统收入数据中不存在的记录会被列出警告（质检记录仍保留，但成本无法归集到订单）。  
+    - 重复处理：覆盖 / 仅导入新记录（按订单号判断）。
+    """)
+    uploaded = st.file_uploader("上传微电影质检Excel", type=["xlsx", "xls"], key="qc_upload")
+    if uploaded:
+        df = pd.read_excel(uploaded)
+        if can_see:
+            st.write("预览：", df.head())
+        else:
+            st.write("预览：", mask_dataframe(df.head()))
+        col_map = {}
+        for col in df.columns:
+            col_str = str(col).strip()
+            if '订单号' in col_str: col_map['订单号'] = col
+            elif '审批编号' in col_str: col_map['企业微信审批编号'] = col
+            elif '质检时间' in col_str: col_map['质检时间'] = col
+            elif '拍摄时间' in col_str: col_map['拍摄时间'] = col
+            elif '剪辑团队' in col_str or col_str == '团队': col_map['剪辑团队'] = col
+            elif '质检人' in col_str: col_map['质检人'] = col
+            elif '客人' in col_str: col_map['客人信息'] = col
+            elif col_str == '类型' or '业务类型' in col_str: col_map['类型'] = col
+            elif col_str == '价格' or '质检费' in col_str: col_map['价格'] = col
+        missing = [k for k in ['订单号', '价格'] if k not in col_map]
+        if missing:
+            st.error(f"缺少必要列：{missing}")
+            return
+        df = df.rename(columns={v: k for k, v in col_map.items()})
+        for opt in ['质检时间', '拍摄时间', '类型', '剪辑团队', '客人信息', '质检人', '企业微信审批编号']:
+            if opt not in df.columns: df[opt] = ''
+        df['价格'] = pd.to_numeric(df['价格'], errors='coerce')
+        df['订单号'] = df['订单号'].astype(str).str.strip()
+        df = df[~df['订单号'].isin(['', 'nan', 'None', 'NaN', 'null'])]
+        df = df.dropna(subset=['订单号'])
+        if df.empty:
+            st.warning("没有有效订单数据")
+            return
+
+        def _parse_date(v):
+            try:
+                return pd.to_datetime(v).date() if pd.notna(v) and str(v).strip() else None
+            except:
+                return None
+
+        records = []
+        for _, row in df.iterrows():
+            oid = row['订单号']
+            price = row['价格']
+            if pd.isna(price) or float(price) == 0:
+                biz = str(row['类型'] or '').strip()
+                price = 10.0 if '婚礼' in biz else 5.0
+            records.append({
+                'order_id': oid,
+                'qc_date': _parse_date(row['质检时间']),
+                'biz_type': str(row['类型'] or '').strip() or None,
+                'team': str(row['剪辑团队'] or '').strip() or None,
+                'shoot_date': _parse_date(row['拍摄时间']),
+                'customer_name': str(row['客人信息'] or '').strip() or None,
+                'qc_person': str(row['质检人'] or '').strip() or None,
+                'price': float(price),
+                'approval_no': str(row['企业微信审批编号'] or '').strip() or None,
+            })
+
+        # 订单号匹配检查：不在收入数据中的订单成本无法归集
+        db = SessionLocal()
+        try:
+            known_oids = {o[0] for o in db.query(Order.order_id).all()}
+            unmatched = sorted({r['order_id'] for r in records} - known_oids)
+            dup_oids = {r['order_id'] for r in records} & {q[0] for q in db.query(MicroFilmQC.order_id).all()}
+        finally:
+            db.close()
+        if unmatched:
+            st.warning(f"⚠️ 有 {len(unmatched)} 个订单号在系统收入数据中不存在（质检记录会保留，但这些成本无法计入利润表）：")
+            if can_see:
+                st.dataframe(pd.DataFrame({'订单号': unmatched}))
+            else:
+                st.caption("（订单号已脱敏隐藏）")
+
+        if dup_oids:
+            if can_see:
+                st.warning(f"检测到 {len(dup_oids)} 个订单号已有质检记录，请选择：")
+                st.dataframe(pd.DataFrame({'已有订单号': sorted(dup_oids)}))
+            else:
+                st.warning("检测到重复记录，请选择处理方式（数据已隐藏）")
+            handle_dup = st.radio("重复处理", ["覆盖已有记录", "仅导入新记录（跳过已有）"], key="dup_micro_qc")
+        else:
+            handle_dup = "仅导入新记录"
+
+        if st.button("确认导入微电影质检账单"):
+            db = SessionLocal()
+            try:
+                if handle_dup == "覆盖已有记录":
+                    db.query(MicroFilmQC).filter(MicroFilmQC.order_id.in_({r['order_id'] for r in records})).delete(synchronize_session=False)
+                    db.query(ActualDirectCost).filter(
+                        ActualDirectCost.order_id.in_({r['order_id'] for r in records}),
+                        ActualDirectCost.cost_item == '微电影质检费用'
+                    ).delete(synchronize_session=False)
+                    db.commit()
+                for r in records:
+                    if handle_dup != "覆盖已有记录" and r['order_id'] in dup_oids:
+                        continue
+                    db.add(MicroFilmQC(**r))
+                    db.add(ActualDirectCost(order_id=r['order_id'], cost_item='微电影质检费用',
+                                            amount=r['price'], remark=f"质检:{r['team'] or ''};审批:{r['approval_no'] or ''}"))
+                db.commit()
+                total_amt = sum(r['price'] for r in records if handle_dup == "覆盖已有记录" or r['order_id'] not in dup_oids)
+                st.success(f"成功导入 {len(records)} 条质检记录，成本合计 {total_amt:,.2f} 元" if can_see else f"成功导入 *** 条质检记录，成本合计 *** 元")
+                add_log(st.session_state.user_id, st.session_state.username, "导入微电影质检账单", f"共{len(records)}条" if can_see else "共***条")
             except Exception as e:
                 db.rollback()
                 st.error(f"导入失败：{e}")
