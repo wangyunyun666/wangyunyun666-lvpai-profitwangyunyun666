@@ -3510,6 +3510,27 @@ def indirect_cost_page():
     if _salary_ok_msg:
         st.success(_salary_ok_msg)
 
+    # ===== 自检框：实时显示系统当前已存工资合计（不依赖有缓存的报表，导入前后一眼可辨）=====
+    with st.expander("🔍 当前系统已存工资合计（自查导入是否成功，实时读取）", expanded=False):
+        _wage_check = ['策划部工资','销售部工资','运营部工资','综合部工资','总经办工资','售后服务工资','AI与数据中心工资','视频剪辑部工资']
+        dbw = SessionLocal()
+        try:
+            _wr = dbw.query(IndirectCost.period, func.sum(IndirectCost.amount)).filter(
+                IndirectCost.cost_item.in_(_wage_check)
+            ).group_by(IndirectCost.period).order_by(IndirectCost.period).all()
+        finally:
+            dbw.close()
+        if _wr:
+            _wdf = pd.DataFrame([(p, float(a or 0)) for p, a in _wr], columns=['期间','工资合计'])
+            if can_see:
+                st.dataframe(_wdf.style.format({'工资合计':'¥{:,.2f}'}), width='stretch', hide_index=True)
+                st.caption(f"共 {len(_wdf)} 个期间，合计 ¥{_wdf['工资合计'].sum():,.2f}")
+            else:
+                st.dataframe(_wdf, width='stretch', hide_index=True)
+            st.caption("💡 导入成功后刷新本页，此处金额应立即变化；若不变则导入未生效。1-10月正确值应合计 ¥14,266,302。")
+        else:
+            st.info("系统中暂无工资数据。")
+
     with st.expander("📤 工资批量导入（年月-部门-旅拍-婚礼，可多期）", expanded=False):
         st.markdown("""
         **文件格式**：列名必须为 `年月`、`部门`、`旅拍`、`婚礼`  
@@ -3517,7 +3538,15 @@ def indirect_cost_page():
         """)
         uploaded_salary = st.file_uploader("上传工资Excel", type="xlsx", key="salary_upload")
         if uploaded_salary:
-            df_s = pd.read_excel(uploaded_salary)
+            # 读取加异常捕获：读失败要明确报错，不能静默卡住让人误以为导入成功
+            try:
+                df_s = pd.read_excel(uploaded_salary)
+            except Exception as _e:
+                st.error(f"❌ 无法读取该Excel文件：{_e}。请确认文件未损坏、列名为 年月/部门/旅拍/婚礼、且为 .xlsx 格式。")
+                st.stop()
+            # 即时反馈：让上传者确认后端确实读到了文件（避免"看似上传、实则没进"）
+            st.info(f"📄 已读取文件：{uploaded_salary.name}，共 {len(df_s)} 行、{len(df_s.columns)} 列" if can_see
+                    else f"📄 已读取文件：共 {len(df_s)} 行")
             if can_see:
                 st.write("预览：", df_s.head())
             else:
