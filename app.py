@@ -3518,25 +3518,65 @@ def indirect_cost_page():
             else:
                 st.write("预览：", mask_dataframe(df_s.head()))
             if all(c in df_s.columns for c in ['年月', '部门', '旅拍', '婚礼']):
+                grouped = df_s.groupby(['年月', '部门']).agg({'旅拍': 'sum', '婚礼': 'sum'}).reset_index()
+
+                # ===== 重复检测：同「年月+部门」若系统已有工资数据，先提示覆盖还是累加 =====
+                _db_chk = SessionLocal()
+                try:
+                    _pairs = [(standardize_period(r['年月']), str(r['部门']).strip() + '工资')
+                              for _, r in grouped.iterrows()]
+                    _periods = sorted({p for p, _ in _pairs})
+                    _depts = sorted({d for _, d in _pairs})
+                    _exist_rows = _db_chk.query(IndirectCost).filter(
+                        IndirectCost.period.in_(_periods),
+                        IndirectCost.cost_item.in_(_depts),
+                    ).all()
+                    _exist_map = {}
+                    for _e in _exist_rows:
+                        _exist_map.setdefault((_e.period, _e.cost_item), {})[_e.business_type] = float(_e.amount or 0)
+                finally:
+                    _db_chk.close()
+
+                _dup_pairs = sorted({k for k in _pairs if k in _exist_map})
+                if _dup_pairs:
+                    if can_see:
+                        _dup_df = pd.DataFrame(
+                            [(p, d[:-2], _exist_map[(p, d)].get('旅拍', 0), _exist_map[(p, d)].get('婚礼', 0))
+                             for p, d in _dup_pairs],
+                            columns=['年月', '部门', '系统已有旅拍', '系统已有婚礼'],
+                        )
+                        st.warning(f"⚠️ 检测到 {len(_dup_pairs)} 个「年月+部门」在系统中已有工资数据（可能重复导入），请先选择处理方式：")
+                        st.dataframe(_dup_df, width='stretch')
+                    else:
+                        st.warning(f"⚠️ 检测到 {len(_dup_pairs)} 个「年月+部门」在系统中已有工资数据（可能重复导入），明细已隐藏，请先选择处理方式：")
+                    _salary_dup_mode = st.radio(
+                        "重复处理方式",
+                        ["覆盖已有记录（用本次文件金额替换）", "累加金额（本次文件金额 + 系统已有金额）"],
+                        key="salary_dup_mode",
+                    )
+                else:
+                    _salary_dup_mode = "覆盖已有记录（用本次文件金额替换）"
+
                 if st.button("导入工资（多期）"):
                     db = SessionLocal()
                     try:
-                        grouped = df_s.groupby(['年月', '部门']).agg({'旅拍': 'sum', '婚礼': 'sum'}).reset_index()
+                        _accumulate = '累加' in _salary_dup_mode
                         for _, row in grouped.iterrows():
                             p = standardize_period(row['年月'])
-                            dept = str(row['部门']) + '工资'
-                            db.query(IndirectCost).filter_by(period=p, cost_item=dept).delete()
-                        db.commit()
-                        for _, row in grouped.iterrows():
-                            p = standardize_period(row['年月'])
-                            dept = str(row['部门']) + '工资'
+                            dept = str(row['部门']).strip() + '工资'
                             travel_amt = float(row['旅拍']) if pd.notna(row['旅拍']) else 0
                             wedding_amt = float(row['婚礼']) if pd.notna(row['婚礼']) else 0
+                            if _accumulate:
+                                _old = _exist_map.get((p, dept), {})
+                                travel_amt += _old.get('旅拍', 0)
+                                wedding_amt += _old.get('婚礼', 0)
+                            db.query(IndirectCost).filter_by(period=p, cost_item=dept).delete()
                             for bt, amt in [('旅拍', travel_amt), ('婚礼', wedding_amt)]:
                                 if amt != 0:
                                     db.add(IndirectCost(period=p, cost_item=dept, business_type=bt, amount=amt))
                         db.commit()
-                        msg = "工资批量导入成功！" if can_see else "工资批量导入成功（数量已隐藏）"
+                        _tail = "（已按累加方式合并系统已有金额）" if _accumulate else ""
+                        msg = ("工资批量导入成功！" + _tail) if can_see else "工资批量导入成功（数量已隐藏）"
                         st.success(msg)
                         st.rerun()
                     except Exception as e:
