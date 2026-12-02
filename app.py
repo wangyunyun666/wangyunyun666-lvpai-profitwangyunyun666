@@ -3505,6 +3505,11 @@ def indirect_cost_page():
     if not can_see:
         st.warning("您没有编辑权限，仅可查看脱敏数据。")
 
+    # 导入成功后 rerun 会清掉 st.success，这里从 session_state 补显一次，确保看得见
+    _salary_ok_msg = st.session_state.pop('_salary_import_ok', None)
+    if _salary_ok_msg:
+        st.success(_salary_ok_msg)
+
     with st.expander("📤 工资批量导入（年月-部门-旅拍-婚礼，可多期）", expanded=False):
         st.markdown("""
         **文件格式**：列名必须为 `年月`、`部门`、`旅拍`、`婚礼`  
@@ -3575,9 +3580,15 @@ def indirect_cost_page():
                                 if amt != 0:
                                     db.add(IndirectCost(period=p, cost_item=dept, business_type=bt, amount=amt))
                         db.commit()
-                        _tail = "（已按累加方式合并系统已有金额）" if _accumulate else ""
-                        msg = ("工资批量导入成功！" + _tail) if can_see else "工资批量导入成功（数量已隐藏）"
-                        st.success(msg)
+                        _n_rows = len(grouped)
+                        _mode_txt = "累加" if _accumulate else "覆盖"
+                        # 写操作日志（与其余导入一致，便于在「操作日志」追溯）
+                        add_log(st.session_state.user_id, st.session_state.username, "导入工资分摊",
+                                f"共{_n_rows}组（年月+部门），{_mode_txt}方式" if can_see else f"共{_n_rows}组，{_mode_txt}方式")
+                        # 成功提示：记住到 session_state，st.rerun() 后仍能看到（否则一闪而过）
+                        _tail = f"（{_mode_txt}方式）"
+                        msg = f"✅ 工资批量导入成功！共 {_n_rows} 个「年月+部门」组合{_tail}" if can_see else f"✅ 工资批量导入成功（数量已隐藏）{_tail}"
+                        st.session_state['_salary_import_ok'] = msg
                         st.rerun()
                     except Exception as e:
                         db.rollback(); st.error(f"导入失败：{e}")
@@ -6552,7 +6563,7 @@ def log_view_page():
     db = SessionLocal()
     col1, col2 = st.columns(2)
     with col1: filter_user = st.text_input("筛选用户")
-    with col2: filter_action = st.selectbox("筛选操作", [""] + ["登录","导入收入数据","导入实际成本","生成利润表","维护标准成本","用户管理"])
+    with col2: filter_action = st.selectbox("筛选操作", [""] + ["登录","导入收入数据","导入实际成本","生成利润表","维护标准成本","用户管理","导入工资分摊","导入工厂账单","导入修片账单"])
     logs = db.query(OperationLog)
     if filter_user: logs = logs.filter(OperationLog.username.contains(filter_user))
     if filter_action: logs = logs.filter(OperationLog.action == filter_action)
