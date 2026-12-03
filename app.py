@@ -4593,9 +4593,14 @@ def delivery_cost_import_page():
         try:
             oids = list({r[0] for r in records})
             items = list({r[1] for r in records})
+            # 「场地」是双来源成本：交付费用页 remark='日期:…'/''，自租场地页 remark='自租场地'。
+            # 两侧的重复检测与覆盖删除都必须按 remark 互相隔离，否则覆盖导入自租场地会把
+            # 交付费用页录的场地费一并删掉（反之亦然）。本页只管交付侧（非「自租场地」remark）。
+            _not_self = (ActualDirectCost.remark.is_(None)) | (ActualDirectCost.remark != '自租场地')
             existing = db.query(ActualDirectCost).filter(
                 ActualDirectCost.order_id.in_(oids),
-                ActualDirectCost.cost_item.in_(items)
+                ActualDirectCost.cost_item.in_(items),
+                _not_self
             ).all()
             existing_map = {(e.order_id, e.cost_item): e.amount for e in existing}
             duplicates_info = [(r[0], r[1], existing_map.get((r[0], r[1]), 0), r[2]) for r in records if (r[0], r[1]) in existing_map]
@@ -4619,14 +4624,23 @@ def delivery_cost_import_page():
 
                 if handle_dup == "覆盖已有记录":
                     for (oid, item) in dup_keys:
-                        db.query(ActualDirectCost).filter_by(order_id=oid, cost_item=item).delete()
+                        # 只删交付侧记录，不碰自租场地页的 remark='自租场地' 记录
+                        db.query(ActualDirectCost).filter(
+                            ActualDirectCost.order_id == oid,
+                            ActualDirectCost.cost_item == item,
+                            (ActualDirectCost.remark.is_(None)) | (ActualDirectCost.remark != '自租场地')
+                        ).delete()
                     db.commit()
                     for oid, item, amt, remark in records:
                         db.add(ActualDirectCost(order_id=oid, cost_item=item, amount=amt, remark=remark))
 
                 elif handle_dup == "合并金额（新旧相加）":
                     for (oid, item, old_amt, new_amt) in duplicates_info:
-                        db.query(ActualDirectCost).filter_by(order_id=oid, cost_item=item).delete()
+                        db.query(ActualDirectCost).filter(
+                            ActualDirectCost.order_id == oid,
+                            ActualDirectCost.cost_item == item,
+                            (ActualDirectCost.remark.is_(None)) | (ActualDirectCost.remark != '自租场地')
+                        ).delete()
                         merged = old_amt + new_amt
                         remark = next((r[3] for r in records if r[0] == oid and r[1] == item), "")
                         db.add(ActualDirectCost(order_id=oid, cost_item=item, amount=merged, remark=remark))
@@ -4689,9 +4703,12 @@ def venue_self_rent_import_page():
         db = SessionLocal()
         try:
             oids = [r[0] for r in records]
+            # 「场地」是双来源成本：本页只管自租侧（remark='自租场地'），不把交付费用页
+            # 录的场地费（remark='日期:…'/''）误判为重复、更不能在覆盖时误删。
             existing = db.query(ActualDirectCost).filter(
                 ActualDirectCost.order_id.in_(oids),
-                ActualDirectCost.cost_item == '场地'
+                ActualDirectCost.cost_item == '场地',
+                ActualDirectCost.remark == '自租场地'
             ).all()
             existing_map = {e.order_id: e.amount for e in existing}
             duplicates_info = [(oid, existing_map.get(oid, 0), amt) for oid, amt in records if oid in existing_map]
@@ -4715,14 +4732,23 @@ def venue_self_rent_import_page():
 
                 if handle_dup == "覆盖已有记录":
                     for oid in dup_oids:
-                        db.query(ActualDirectCost).filter_by(order_id=oid, cost_item='场地').delete()
+                        # 只删自租侧记录，不碰交付费用页录的场地费
+                        db.query(ActualDirectCost).filter(
+                            ActualDirectCost.order_id == oid,
+                            ActualDirectCost.cost_item == '场地',
+                            ActualDirectCost.remark == '自租场地'
+                        ).delete()
                     db.commit()
                     for oid, amt in records:
                         db.add(ActualDirectCost(order_id=oid, cost_item='场地', amount=amt, remark='自租场地'))
 
                 elif handle_dup == "合并金额（新旧相加）":
                     for oid, old_amt, new_amt in duplicates_info:
-                        db.query(ActualDirectCost).filter_by(order_id=oid, cost_item='场地').delete()
+                        db.query(ActualDirectCost).filter(
+                            ActualDirectCost.order_id == oid,
+                            ActualDirectCost.cost_item == '场地',
+                            ActualDirectCost.remark == '自租场地'
+                        ).delete()
                         db.add(ActualDirectCost(order_id=oid, cost_item='场地', amount=old_amt + new_amt, remark='自租场地'))
                     for oid, amt in records:
                         if oid in dup_oids:

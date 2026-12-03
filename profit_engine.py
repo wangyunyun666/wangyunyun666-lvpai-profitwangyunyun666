@@ -597,14 +597,15 @@ def generate_profit_report_multi_month(*period_months, promo_mode='actual'):
         # 为什么把过滤放到 Python 层而不是 SQL：一是 SQL 的 NOT LIKE 对 set_name 为 NULL 的行会返回
         # 未知值从而把正常订单也误删，二是 LIKE 关键字在不同方言下的转义行为有差异；取回后用
         # is_excluded_order 判定，SQLite（本地）与 PostgreSQL（Neon 生产）行为完全一致。
+        # ⚠️ 注意：这里绝不能在 SQL 层加 type 非空过滤——否则 type 为 NULL 的订单进不了下方
+        # 推断逻辑，除数会小于分摊侧（orders_df 允许 NULL type 按套系名推断后计入），
+        # 导致旅拍人工被多摊（2026-12-03 修复：此前旅拍多摊 1,384,720.33 即此根因）。
         _qty_rows = db.query(Order.type, Order.set_name).filter(
             Order.selection_date >= start_date,
-            Order.selection_date <= end_date,
-            Order.type.isnot(None),
-            func.trim(Order.type) != ''
+            Order.selection_date <= end_date
         ).all()
-        # 与单月报表口径保持一致：type 无效（缺失/为 'nan'）的订单按套系名推断业务类型后再计数；
-        # 推断不出业务类型的订单跳过（不计入 any 业务线除数），避免污染分摊。
+        # 与 orders_df 构建口径完全一致：type 无效（缺失/'nan'）的订单按套系名推断业务类型后再计数；
+        # 推断不出业务类型的订单跳过（不计入任何业务线除数），避免污染分摊。
         travel_qty = 0
         wedding_qty = 0
         for _t, _s in _qty_rows:
