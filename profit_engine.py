@@ -593,30 +593,21 @@ def generate_profit_report_multi_month(*period_months, promo_mode='actual'):
         else:
             end_date = datetime(y, m + 1, 1).date() - timedelta(days=1)
 
-        # 人工成本分摊的除数（选片订单数）。这里必须排除「一纸情书」内部单，否则基数偏大、人工成本被摊薄。
-        # 为什么把过滤放到 Python 层而不是 SQL：一是 SQL 的 NOT LIKE 对 set_name 为 NULL 的行会返回
-        # 未知值从而把正常订单也误删，二是 LIKE 关键字在不同方言下的转义行为有差异；取回后用
-        # is_excluded_order 判定，SQLite（本地）与 PostgreSQL（Neon 生产）行为完全一致。
-        # ⚠️ 注意：这里绝不能在 SQL 层加 type 非空过滤——否则 type 为 NULL 的订单进不了下方
-        # 推断逻辑，除数会小于分摊侧（orders_df 允许 NULL type 按套系名推断后计入），
-        # 导致旅拍人工被多摊（2026-12-03 修复：此前旅拍多摊 1,384,720.33 即此根因）。
-        _qty_rows = db.query(Order.type, Order.set_name).filter(
-            Order.selection_date >= start_date,
-            Order.selection_date <= end_date
-        ).all()
-        # 与 orders_df 构建口径完全一致：type 无效（缺失/'nan'）的订单按套系名推断业务类型后再计数；
-        # 推断不出业务类型的订单跳过（不计入任何业务线除数），避免污染分摊。
-        travel_qty = 0
-        wedding_qty = 0
-        for _t, _s in _qty_rows:
-            if is_excluded_order(_s):
-                continue
-            _bt = _t if _valid_biz_type(_t) else infer_type_from_set(_s)
-            if _bt == '旅拍':
-                travel_qty += 1
-            elif _bt == '婚礼':
-                wedding_qty += 1
-            # 推断仍无结果的订单：无业务线归属，跳过
+        # 人工成本分摊的除数（选片订单数）——必须与分摊侧 result 表「套系数量」完全同源。
+        # 这样 avg×qty 逐行累加后恒等于工资总额（数学守恒），与订单 type 是否有效无关。
+        # 历史坑（2026-12-03 定案）：
+        #   ① 旧版在 SQL 层过滤 type 非空 → 旅拍除数偏小(11518<13336) → 旅拍多摊 138 万；
+        #   ② 首修改为 Order 表重查 + 类型推断 → 除数偏大(旅拍16154>13336) → 少摊 267 万；
+        #   ③ 终修：除数直接取分摊侧 result 的套系数量之和，彻底消除两边口径差异，必然守恒。
+        travel_qty = 0.0
+        wedding_qty = 0.0
+        for _idx, _row in result.iterrows():
+            _b = _row['业务类型']
+            _q = float(_row['套系数量'] or 0)
+            if _b == '旅拍':
+                travel_qty += _q
+            elif _b == '婚礼':
+                wedding_qty += _q
 
         travel_order_cnt = 0.0
         wedding_order_cnt = 0.0
