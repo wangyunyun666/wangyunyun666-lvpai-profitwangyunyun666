@@ -3071,10 +3071,20 @@ def import_income_page():
             })
         
         if parse_errors:
+            # 选片日期是月度统计的归属依据：缺失的订单不会进入任何月份报表，
+            # 造成"模板有、报表没有"的隐性差异。因此这里直接阻止导入，而不是警告后放行。
             if can_see:
-                st.warning(f"以下订单的选片时间无法解析，请检查原始文件：{', '.join(parse_errors[:20])}")
+                shown = '、'.join(parse_errors[:30])
+                more = f"（另有 {len(parse_errors) - 30} 单未列出）" if len(parse_errors) > 30 else ""
+                st.error(
+                    f"❌ 导入已阻止：以下 {len(parse_errors)} 个订单的「选片时间」缺失或无法解析，"
+                    f"请在原始文件中补全日期后重新上传，否则这些订单将不进任何月份报表。"
+                    f"缺日期订单：{shown}{more}"
+                )
             else:
-                st.warning(f"有 {len(parse_errors)} 个订单的选片时间无法解析，请检查原始文件。")
+                st.error(f"❌ 导入已阻止：有 {len(parse_errors)} 个订单的「选片时间」缺失或无法解析，"
+                         f"请补全日期后重新上传。")
+            return
 
         db = SessionLocal()
         try:
@@ -3093,6 +3103,16 @@ def import_income_page():
                                         r['套系金额'], r['二销金额']))
             else:
                 new_records.append(r)
+
+        # 新订单套系金额为 0：绝大多数情况是源文件漏金额列/列错位，导入后直接影响收入，强提示确认。
+        zero_amount_new = [r['订单号'] for r in new_records if not r['套系金额']]
+        if zero_amount_new:
+            if can_see:
+                st.warning(f"⚠️ 以下 {len(zero_amount_new)} 个【新】订单的「套系金额」为 0 或为空，"
+                           f"请确认是否为源文件漏填（导入后将按 0 计收入）："
+                           f"{('、'.join(zero_amount_new[:30]) + ('…' if len(zero_amount_new) > 30 else ''))}")
+            else:
+                st.warning(f"⚠️ 有 {len(zero_amount_new)} 个【新】订单的「套系金额」为 0 或为空，请确认是否漏填。")
 
         if duplicates_info:
             if can_see:
@@ -3390,6 +3410,7 @@ def import_actual_cost_page():
             st.warning("没有有效数据")
             return
         db = SessionLocal()
+        stub_oids = []
         try:
             oids = list({r[0] for r in records})
             items = list({r[1] for r in records})
@@ -3405,8 +3426,20 @@ def import_actual_cost_page():
             for oid, fee in retouch_updates.items():
                 order = db.query(Order).filter_by(order_id=oid).first()
                 if order: order.actual_retouch_fee = fee
-                else: db.add(Order(order_id=oid, actual_retouch_fee=fee))
+                else:
+                    db.add(Order(order_id=oid, actual_retouch_fee=fee))
+                    stub_oids.append(oid)
             db.commit()
+            if stub_oids:
+                if can_see:
+                    shown = '、'.join(stub_oids[:20])
+                    more = f"（另有 {len(stub_oids) - 20} 单未列出）" if len(stub_oids) > 20 else ""
+                    st.warning(f"⚠️ 以下 {len(stub_oids)} 个订单在系统中不存在，已创建仅含修片费的占位订单；"
+                               f"这些订单没有选片日期和套系，其费用【不会计入任何月份报表】，"
+                               f"请先在「导入收入数据」补全这些订单后再导本表：{shown}{more}")
+                else:
+                    st.warning(f"⚠️ 有 {len(stub_oids)} 个订单在系统中不存在，已创建占位订单，"
+                               f"其费用不会计入任何月份报表，请先导入订单数据。")
             msg = f"成功导入/更新 {len(records)} 条成本记录，修片费更新 {len(retouch_updates)} 个订单" if can_see else "成功导入/更新 *** 条成本记录，修片费更新 *** 个订单"
             st.success(msg)
             add_log(st.session_state.user_id, st.session_state.username, "导入实际成本", f"成本{len(records)}条" if can_see else "成本***条")
