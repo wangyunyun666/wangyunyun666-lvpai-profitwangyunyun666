@@ -3135,9 +3135,14 @@ def import_income_page():
                 update_count = 0
 
                 if handle_dup == "覆盖已有记录":
+                    # ★ 关键修复：existing_map 里的对象是「预览阶段」那个已关闭 session 的游离对象，
+                    # 给它赋值后当前 session 不追踪，commit 不会写库（历史 bug：提示"更新N个"但数据没变）。
+                    # 必须在当前 session 内重新查询出受追踪的对象再赋值。
+                    _oids_to_update = [r['订单号'] for r in records if r['订单号'] in existing_map]
+                    _fresh = {o.order_id: o for o in db.query(Order).filter(Order.order_id.in_(_oids_to_update)).all()} if _oids_to_update else {}
                     for r in records:
-                        if r['订单号'] in existing_map:
-                            existing = existing_map[r['订单号']]
+                        if r['订单号'] in _fresh:
+                            existing = _fresh[r['订单号']]
                             existing.set_name = r['套系']
                             existing.type = r['类型']
                             existing.set_price = r['套系金额']
