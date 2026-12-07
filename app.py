@@ -137,6 +137,7 @@ _WB_MENU = [
     "🏠 工作台",
     "📥 数据导入中心",
     "📊 生成利润表",
+    "🗺️ 地区利润表",
     "📁 利润表历史",
     "📋 运营成本查询",
     "🔍 选片订单查询",
@@ -2923,6 +2924,160 @@ def _render_profit_report(period_start, period_end, filter_option, period_month,
     #    改为直接使用 period_month，并对 None/空值做兜底。
     period_label = period_month if period_month else f"{period_start} ~ {period_end}"
     save_profit_snapshot(period_mode_str, filter_label, period_start, period_end, period_label, snapshot_df)
+
+
+# ==================== 地区利润表（独立界面，与旧报表零冲突）====================
+# 口径（用户 2026-12-07 拍板）：
+#   ① 只算直接成本：利润 = 总收入 − 总直接成本（不含人工/房租等间接费用）；
+#   ② 各月均可查看；③ 独立菜单/路由，不改现有引擎与报表，保证零冲突。
+# 地区来源：套系名含「新疆/大理/丽江」100% 可识别（已用全量 16702 单验证），
+#   无法识别的套系列入「其他」并单独提示，绝不硬猜。
+def _parse_region(name):
+    s = str(name or '')
+    if '新疆' in s:
+        return '新疆'
+    if '大理' in s:
+        return '大理'
+    if '丽江' in s:
+        return '丽江'
+    return '其他'
+
+
+def region_profit_page():
+    st.header("🗺️ 地区利润表")
+    st.caption("口径：利润 = 总收入 − 直接成本（不含人工/房租等间接费用）。按 地区(新疆/大理/丽江) × 业务类型(婚礼/旅拍) 六格汇总，与「生成利润表」完全独立、互不影响。")
+
+    module_name = "🗺️ 地区利润表"
+    can_see = has_permission(module_name, st.session_state.role)
+
+    today = date.today()
+    # 费用口径（推广费实际/分摊）——沿用主报表口径
+    promo_mode_label = st.selectbox("费用口径", ["实际口径", "分摊口径"], key='region_promo_mode')
+    promo_mode = 'actual' if promo_mode_label == "实际口径" else 'allocation'
+
+    months = []
+    for y in range(2025, today.year + 1):
+        for m in range(1, 13):
+            if y == today.year and m > today.month:
+                break
+            months.append(f"{y}年{m}月")
+    default_idx = [months[-1]] if months else []
+    selected_months = st.multiselect("📅 选择月份（可多选）", months, default=default_idx, key='region_selected_months')
+    if not selected_months:
+        st.warning("请至少选择一个月")
+        return
+
+    month_list = []
+    for month_str in selected_months:
+        parts = month_str.replace('年', ' ').replace('月', '').split()
+        month_list.append(f"{int(parts[0])}-{int(parts[1]):02d}")
+    min_y, min_m = map(int, month_list[0].split('-'))
+    max_y, max_m = map(int, month_list[-1].split('-'))
+    period_label = f"{min_y}年{min_m}月" if len(month_list) == 1 else f"{min_y}年{min_m}月-{max_y}年{max_m}月"
+
+    with st.spinner("计算中…"):
+        df = generate_profit_report_multi_month(*month_list, promo_mode=promo_mode)
+
+    if df is None or df.empty:
+        st.warning("该期间内没有数据")
+        return
+    df = df[df['业务类型'].isin(['旅拍', '婚礼'])].copy()
+    if df.empty:
+        st.warning("该期间内没有旅拍/婚礼订单数据")
+        return
+
+    need_cols = ['总收入', '总直接成本']
+    for c in need_cols:
+        if c not in df.columns:
+            st.error(f"引擎数据缺少必要列：{c}")
+            return
+
+    df['地区'] = df['套系'].apply(_parse_region)
+    others = df[df['地区'] == '其他']
+    if not others.empty:
+        other_sets = sorted(set(str(x) for x in others['套系'].tolist()))
+        st.warning("以下套系名不含地区关键词，已归入「其他」格：" + "、".join(other_sets[:15]) + ("…" if len(other_sets) > 15 else ""))
+
+    # ---------- 六格聚合 ----------
+    qty_col = '套系数量' if '套系数量' in df.columns else None
+    rows = []
+    for rg in ['丽江', '大理', '新疆', '其他']:
+        for bt in ['旅拍', '婚礼']:
+            sub = df[(df['地区'] == rg) & (df['业务类型'] == bt)]
+            if sub.empty:
+                continue
+            inc = float(sub['总收入'].sum())
+            cost = float(sub['总直接成本'].sum())
+            profit = inc - cost
+            qty = float(sub[qty_col].sum()) if qty_col else 0.0
+            rate = profit / inc if inc else 0.0
+            rows.append({
+                '地区': rg, '业务类型': bt, '套系数量': int(qty),
+                '总收入': inc, '直接成本': cost, '利润(仅直接成本)': profit, '利润率': rate,
+            })
+
+    if not rows:
+        st.warning("没有可汇总的数据")
+        return
+
+    sum_df = pd.DataFrame(rows)
+    # 合计行
+    total_row = {
+        '地区': '合计', '业务类型': '—',
+        '套系数量': int(sum_df['套系数量'].sum()),
+        '总收入': float(sum_df['总收入'].sum()),
+        '直接成本': float(sum_df['直接成本'].sum()),
+        '利润(仅直接成本)': float(sum_df['利润(仅直接成本)'].sum()),
+        '利润率': 0.0,
+    }
+    total_row['利润率'] = total_row['利润(仅直接成本)'] / total_row['总收入'] if total_row['总收入'] else 0.0
+    show_df = pd.concat([sum_df, pd.DataFrame([total_row])], ignore_index=True)
+
+    st.subheader(f"📊 {period_label} 地区利润汇总（{promo_mode_label}）")
+    # ⚠️ 必须先脱敏再格式化：mask_dataframe 只作用于数值列，格式化成字符串后脱敏会失效。
+    safe_df = show_df if can_see else mask_dataframe(show_df)
+    fmt_df = safe_df.copy()
+    for c in ['总收入', '直接成本', '利润(仅直接成本)']:
+        fmt_df[c] = fmt_df[c].map(lambda v: f"{v:,.2f}" if isinstance(v, (int, float)) else v)
+    fmt_df['利润率'] = fmt_df['利润率'].map(lambda v: f"{v*100:.2f}%" if isinstance(v, (int, float)) else v)
+    st.dataframe(fmt_df, use_container_width=True, hide_index=True)
+
+    # ---------- 按地区分组小计（三地区合计视角）----------
+    st.markdown("**按地区合计**（婚礼+旅拍）：")
+    region_rows = []
+    for rg in ['丽江', '大理', '新疆', '其他']:
+        sub = sum_df[sum_df['地区'] == rg]
+        if sub.empty:
+            continue
+        inc = float(sub['总收入'].sum()); cost = float(sub['直接成本'].sum())
+        region_rows.append({
+            '地区': rg, '套系数量': int(sub['套系数量'].sum()),
+            '总收入': inc, '直接成本': cost,
+            '利润(仅直接成本)': inc - cost,
+            '利润率': (inc - cost) / inc if inc else 0.0,
+        })
+    rdf = pd.DataFrame(region_rows)
+    rsafe = rdf if can_see else mask_dataframe(rdf)
+    rfmt = rsafe.copy()
+    for c in ['总收入', '直接成本', '利润(仅直接成本)']:
+        rfmt[c] = rfmt[c].map(lambda v: f"{v:,.2f}" if isinstance(v, (int, float)) else v)
+    rfmt['利润率'] = rfmt['利润率'].map(lambda v: f"{v*100:.2f}%" if isinstance(v, (int, float)) else v)
+    st.dataframe(rfmt, use_container_width=True, hide_index=True)
+
+    # ---------- 导出（同样先脱敏，防止无权用户绕过脱敏导出明细）----------
+    out = safe_df.copy()
+    out.insert(0, '期间', period_label)
+    out.insert(1, '费用口径', promo_mode_label)
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf, engine='openpyxl') as writer:
+        out.to_excel(writer, index=False, sheet_name='地区利润')
+    buf.seek(0)
+    st.download_button(
+        "📥 导出地区利润表",
+        buf.getvalue(),
+        f"地区利润表_{period_label}_{promo_mode_label}.xlsx",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
 
 # ---------- 统一账单导入入口 ----------
 def bill_import_main_page():
@@ -6688,6 +6843,7 @@ else:
     elif menu == "📥 数据导入中心":
         _ic_css(); import_center_page()
     elif menu == "📊 生成利润表": profit_report_page()
+    elif menu == "🗺️ 地区利润表": region_profit_page()
     elif menu == "📁 利润表历史": view_profit_history_page()
     elif menu == "📥 导入收入数据": import_income_page()
     elif menu == "📊 导入运营成本": import_operation_cost_page()
